@@ -446,9 +446,21 @@ public class ReplacementOpsParityTest {
    * accepting state the scan could terminate on and truncated these matches. The {@code
    * cbb|}-prefixed rows provably route to DFA_UNROLLED (plain {@code b{0,2}b} alone can route
    * elsewhere); the {@code a{m,n}} rows pin end-to-end behavior wherever they route.
+   *
+   * <p>The {@code [-_]?[0-9]{m,}} rows pin the production shape behind the original report: {@code
+   * BeautificationUtils:DYNAMIC_LIBRARY_DIGITS_PATTERN} in profiling-backend, whose wrong {@code
+   * replaceAll} output was the skippable-accepting-state truncation. Both patterns provably route
+   * to DFA_UNROLLED (asserted below); if a routing change ever stops them from doing so, the rows
+   * become vacuous on the bug they pin — that is the routing assertion's job to catch.
    */
   @Test
   public void findBoundsLongestEndParity() {
+    // Routing guard for the [-_]?[0-9]{m,} rows below: keep them on the DFA_UNROLLED
+    // findBoundsFrom scan the regression is about.
+    assertEquals(
+        "DFA_UNROLLED", RuntimeCompiler.describeRouting("[-_]?[0-9]{5,}").routing.split(" ")[0]);
+    assertEquals(
+        "DFA_UNROLLED", RuntimeCompiler.describeRouting("[-_]?[0-9]{2,}").routing.split(" ")[0]);
     String[][] cases = {
       {"cbb|b{0,2}b", "c= c==b=bbcb"},
       {"cbb|b{0,2}b", "bb"},
@@ -460,6 +472,13 @@ public class ReplacementOpsParityTest {
       {"a{2,4}", "aab"},
       {"a{2,}", "aaaa"},
       {"(ab){1,3}x", "abababx"},
+      // optional-prefix + unbounded counted quantifier: the shape from the original
+      // DYNAMIC_LIBRARY_DIGITS_PATTERN report (replaceAll truncated lib-0000012345.so)
+      {"[-_]?[0-9]{5,}", "lib-0000012345.so"},
+      {"[-_]?[0-9]{5,}", "hsperfdata12345678"},
+      {"[-_]?[0-9]{5,}", "a_123456789b-1234567"},
+      {"[-_]?[0-9]{2,}", "12345"},
+      {"[-_]?[0-9]{2,}", "hsperfdata12345678"},
     };
     for (String[] c : cases) {
       Pattern jdk = Pattern.compile(c[0]);
