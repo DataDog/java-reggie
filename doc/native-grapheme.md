@@ -195,6 +195,39 @@ To reproduce the bounds comparison with the same sampling settings:
 JMH writes raw results to `reggie-benchmark/build/reports/jmh/results.json`. Select
 the same Java 27 executable with JMH's `-jvm` option for comparisons across JDK installations.
 
+### Composed `\X` measurements
+
+`GraphemeComposedBenchmark` measures composed `\X` patterns routed to
+`BackrefBacktrackMatcher` against a reused `java.util.regex.Matcher` and
+`JavaRegexFallbackMatcher`.
+
+Measured on Corretto `21.0.13+11-LTS`, JMH 1.37, macOS on Apple Silicon (1 fork,
+3 x 400 ms warmups, 5 x 400 ms measurements, `-prof gc`, precompiled patterns):
+
+| Scenario | Pattern | Corpus | Native Reggie, ns | Reused JDK, ns | Explicit fallback, ns | Native B/op | Fallback B/op |
+| -------- | ------- | ------ | ----------------- | -------------- | --------------------- | ----------- | ------------- |
+| `LITERAL_WRAP` | `foo: \X bar` (16 matches) | ASCII | 12,039 | 312 | 1,339 | 1,280 | 3,968 |
+| `LITERAL_WRAP` | `foo: \X bar` (16 matches) | EMOJI | 9,314 | 683 | 952 | 1,280 | 5,328 |
+| `CAPTURE_WRAP` | `foo: (\X) bar` (16 matches) | ASCII | 6,963 | 934 | 829 | 1,280 | 5,464 |
+| `CAPTURE_WRAP` | `foo: (\X) bar` (16 matches) | EMOJI | 10,143 | 681 | 1,091 | 1,280 | 5,464 |
+| `QUANTIFIED_FULL` | `^\X+$` (64 clusters) | ASCII | 3,794 | 375 | 410 | 0 | 208 |
+| `QUANTIFIED_FULL` | `^\X+$` (64 clusters) | EMOJI | 5,307 | 1,370 | 1,052 | 0 | 128 |
+| `KEY_VALUE` | `^key=(\X{1,16})$` (12 clusters) | ASCII | 650 | 70 | 79 | 0 | 216 |
+| `KEY_VALUE` | `^key=(\X{1,16})$` (12 clusters) | EMOJI | 1,328 | 231 | 230 | 0 | 216 |
+
+Standalone `\X` continues to use `GraphemeMatcher` and retains the speedups above.
+Composed `\X` patterns run on the interpreted `BackrefBacktrackMatcher` without
+specialized bytecode generation or literal-prefix prefiltering, so they are currently
+slower than `java.util.regex` while allocating fewer bytes than `JavaRegexFallbackMatcher`
+(0 B/op on full-match `matches()` and 1,280 B/op vs 3,968-5,464 B/op on 16-match
+`findBoundsFrom` loops).
+
+To reproduce:
+
+```sh
+./gradlew :reggie-benchmark:jmh -Pjmh.args='GraphemeComposedBenchmark.(nativeReggie|jdkReusedMatcher|explicitFallback) -p scenario=LITERAL_WRAP,CAPTURE_WRAP,QUANTIFIED_FULL,KEY_VALUE -p corpus=ASCII,EMOJI -f 1 -wi 3 -i 5 -w 400ms -r 400ms -prof gc'
+```
+
 ## Updating profile data
 
 The `reggie.grapheme.data` plugin in the included `build-logic` build owns
