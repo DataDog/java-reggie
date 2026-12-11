@@ -49,7 +49,7 @@ final class GraphemeData {
   }
 
   static boolean indicConjunctBreak() {
-    return FEATURE >= 22 && FEATURE <= 27;
+    return INDIC_CORRECTIONS != null;
   }
 
   static int type(int cp) {

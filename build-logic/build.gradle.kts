@@ -28,6 +28,7 @@ testing.suites.named<JvmTestSuite>("test") {
     useJUnitJupiter("6.1.3")
     dependencies {
         implementation(gradleTestKit())
+        implementation(graphemeGenerator.output)
     }
 }
 

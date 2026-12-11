@@ -49,7 +49,7 @@ import javax.tools.ToolProvider;
  */
 public class GraphemeDataGenerator {
   private static final int CODE_POINTS = Character.MAX_CODE_POINT + 1;
-  private static final String BEGIN = "  // BEGIN GENERATED DATA\n";
+  private static final String BEGIN = "  // BEGIN GENERATED DATA";
   private static final String END = "  // END GENERATED DATA";
 
   public static void main(String[] args) throws Exception {
@@ -58,7 +58,7 @@ public class GraphemeDataGenerator {
       return;
     }
     if (args.length > 0 && args[0].equals("--check")) {
-      check(Path.of(args[1]));
+      check(Path.of(args[1]), Integer.parseInt(args[2]));
       return;
     }
     if (args.length != 10) {
@@ -77,24 +77,18 @@ public class GraphemeDataGenerator {
     Path target = Path.of(args[8]);
     Path work = Path.of(args[9]);
     compile(target, work);
-    int[] features = {21, 25, 26, 27};
+    int[] features = {21, 25, 26};
     List<int[][]> profiles = new ArrayList<>();
-    for (int i = 0; i < features.length; i++) {
-      Path data = work.resolve("profile-" + features[i]);
+    for (int feature : features) {
+      Path data = work.resolve("profile-" + feature);
       run(
-          args[features[i] - 21],
+          args[feature - 21],
           "--profile",
           work.toString(),
           data.toString(),
-          "-",
-          "" + features[i]);
+          feature == 21 ? args[7] : "-",
+          Integer.toString(feature));
       profiles.add(read(data));
-    }
-    Path indic15 = work.resolve("indic-15.1");
-    run(args[0], "--profile", work.toString(), indic15.toString(), args[7], "21");
-    if (!Arrays.deepEquals(profiles.get(2), profiles.get(3))) {
-      throw new IllegalStateException(
-          "JDK 26 and 27 property profiles differ; audit before updating");
     }
     StringBuilder generated = new StringBuilder();
     generated.append(
@@ -102,26 +96,38 @@ public class GraphemeDataGenerator {
     append(generated, "TYPES_15", profiles.get(0)[0]);
     append(generated, "TYPES_16", profiles.get(1)[0]);
     append(generated, "TYPES_17", profiles.get(2)[0]);
-    append(generated, "INDIC_15_1", read(indic15)[1]);
+    append(generated, "INDIC_15_1", profiles.get(0)[1]);
     append(generated, "INDIC_16", profiles.get(1)[1]);
     append(generated, "INDIC_17", profiles.get(2)[1]);
-    String source = Files.readString(target);
-    int start = source.indexOf(BEGIN);
-    int end = source.indexOf(END);
-    if (start < 0 || end <= start) {
-      throw new IllegalStateException("Generated data markers are missing");
-    }
-    String updated =
-        source.substring(0, start + BEGIN.length()) + generated + source.substring(end);
+    String updated = replaceGeneratedData(Files.readString(target), generated.toString());
     Path candidate =
         Files.createDirectories(work.resolve("generated")).resolve("GraphemeData.java");
     Files.writeString(candidate, updated);
     compile(candidate, work);
     for (int i = 0; i < 7; i++) {
-      run(args[i], "--check", work.toString());
+      run(args[i], "--check", work.toString(), Integer.toString(21 + i));
     }
     Files.writeString(target, updated);
     System.out.println("Generated and verified " + target);
+  }
+
+  static String replaceGeneratedData(String source, String generated) {
+    String nl = source.contains("\r\n") ? "\r\n" : "\n";
+    String begin = BEGIN + nl;
+    int start = source.indexOf(begin);
+    int end = source.indexOf(END);
+    if (start < 0 || end <= start) {
+      throw new IllegalStateException("Generated data markers are missing");
+    }
+    String body = nl.equals("\n") ? generated : generated.replace("\n", nl);
+    return source.substring(0, start + begin.length()) + body + source.substring(end);
+  }
+
+  private static void requireGaJdk(int feature) {
+    if (Runtime.version().feature() != feature || Runtime.version().pre().isPresent()) {
+      throw new IllegalArgumentException(
+          "Expected GA JDK " + feature + "; found " + Runtime.version());
+    }
   }
 
   private static void compile(Path source, Path output) {
@@ -148,9 +154,8 @@ public class GraphemeDataGenerator {
     }
   }
 
-  private static Class<?> dataClass(Path classes) throws Exception {
-    return new URLClassLoader(new URL[] {classes.toUri().toURL()})
-        .loadClass("com.datadoghq.reggie.runtime.GraphemeData");
+  private static URLClassLoader dataClassLoader(Path classes) throws Exception {
+    return new URLClassLoader(new URL[] {classes.toUri().toURL()});
   }
 
   private static Method method(Class<?> type, String name) throws Exception {
@@ -160,64 +165,64 @@ public class GraphemeDataGenerator {
   }
 
   private static void extract(Path classes, Path output, String ucd, int feature) throws Exception {
-    if (Runtime.version().feature() != feature || Runtime.version().pre().isPresent()) {
-      throw new IllegalArgumentException(
-          "Expected GA JDK " + feature + "; found " + Runtime.version());
-    }
-    Class<?> data = dataClass(classes);
-    Method baselineType = method(data, "baselineType");
-    Method baselineIndic = method(data, "baselineIndic");
-    Method jdkType = method(Class.forName("jdk.internal.util.regex.Grapheme"), "getType");
-    Method[] indic = indicMethods();
-    int[] properties = ucd.equals("-") ? null : readIndic(Path.of(ucd));
-    int[] typeDeltas = new int[CODE_POINTS];
-    int[] indicDeltas = new int[CODE_POINTS];
-    for (int cp = 0; cp < CODE_POINTS; cp++) {
-      int type = (int) jdkType.invoke(null, cp);
-      int fastType = fastType(cp);
-      if (fastType >= 0) {
-        if (fastType != type) {
-          throw new AssertionError("Fast grapheme type mismatch at U+" + Integer.toHexString(cp));
-        }
-        typeDeltas[cp] = -1;
-      } else {
-        // Runtime baselineType handles only code points outside the ASCII and pictographic paths.
-        typeDeltas[cp] = type == (int) baselineType.invoke(null, cp) ? -1 : type;
-        if (cp < 0x378 && typeDeltas[cp] >= 0) {
-          throw new AssertionError(
-              "Grapheme correction precedes U+0378: U+" + Integer.toHexString(cp));
-        }
-      }
-      int value = properties == null ? indic(indic, cp) : properties[cp];
-      if (properties != null && feature >= 22 && value != indic(indic, cp)) {
-        throw new AssertionError("Unicode/JDK Indic mismatch at U+" + Integer.toHexString(cp));
-      }
-      if (cp < 0x915 && (value & 1) != 0) {
-        throw new AssertionError("Indic consonant precedes U+0915: U+" + Integer.toHexString(cp));
-      }
-      indicDeltas[cp] = value == (int) baselineIndic.invoke(null, cp) ? -1 : value;
-    }
-    Method lookup = data.getDeclaredMethod("lookup", int[].class, int.class);
-    lookup.setAccessible(true);
-    try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(output))) {
-      for (int[] values : List.of(typeDeltas, indicDeltas)) {
-        int[] ranges = ranges(values);
-        for (int cp = 0; cp < CODE_POINTS; cp++) {
-          if ((int) lookup.invoke(null, ranges, cp) != values[cp]) {
+    requireGaJdk(feature);
+    try (URLClassLoader loader = dataClassLoader(classes)) {
+      Class<?> data = loader.loadClass("com.datadoghq.reggie.runtime.GraphemeData");
+      Method baselineType = method(data, "baselineType");
+      Method baselineIndic = method(data, "baselineIndic");
+      Method jdkType = method(Class.forName("jdk.internal.util.regex.Grapheme"), "getType");
+      Method[] indic = indicMethods();
+      int[] properties = ucd.equals("-") ? null : readIndic(Path.of(ucd));
+      int[] typeDeltas = new int[CODE_POINTS];
+      int[] indicDeltas = new int[CODE_POINTS];
+      for (int cp = 0; cp < CODE_POINTS; cp++) {
+        int type = (int) jdkType.invoke(null, cp);
+        int fastType = fastType(cp);
+        if (fastType >= 0) {
+          if (fastType != type) {
+            throw new AssertionError("Fast grapheme type mismatch at U+" + Integer.toHexString(cp));
+          }
+          typeDeltas[cp] = -1;
+        } else {
+          // Runtime baselineType handles only code points outside the ASCII and pictographic paths.
+          typeDeltas[cp] = type == (int) baselineType.invoke(null, cp) ? -1 : type;
+          if (cp < 0x378 && typeDeltas[cp] >= 0) {
             throw new AssertionError(
-                "Compressed property mismatch at U+" + Integer.toHexString(cp));
+                "Grapheme correction precedes U+0378: U+" + Integer.toHexString(cp));
           }
         }
-        out.writeInt(ranges.length);
-        for (int value : ranges) {
-          out.writeInt(value);
+        int value = properties == null ? indic(indic, cp) : properties[cp];
+        if (cp < 0x915 && (value & 1) != 0) {
+          throw new AssertionError("Indic consonant precedes U+0915: U+" + Integer.toHexString(cp));
+        }
+        if ((value & 1) != 0 && type != 0) {
+          throw new AssertionError(
+              "Indic consonant is not OTHER at U+" + Integer.toHexString(cp) + ": type=" + type);
+        }
+        indicDeltas[cp] = value == (int) baselineIndic.invoke(null, cp) ? -1 : value;
+      }
+      Method lookup = data.getDeclaredMethod("lookup", int[].class, int.class);
+      lookup.setAccessible(true);
+      try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(output))) {
+        for (int[] values : List.of(typeDeltas, indicDeltas)) {
+          int[] ranges = ranges(values);
+          for (int cp = 0; cp < CODE_POINTS; cp++) {
+            if ((int) lookup.invoke(null, ranges, cp) != values[cp]) {
+              throw new AssertionError(
+                  "Compressed property mismatch at U+" + Integer.toHexString(cp));
+            }
+          }
+          out.writeInt(ranges.length);
+          for (int value : ranges) {
+            out.writeInt(value);
+          }
         }
       }
+      System.out.println(
+          "Extracted "
+              + Runtime.version()
+              + (properties == null ? "" : " with supplied Unicode Indic data"));
     }
-    System.out.println(
-        "Extracted "
-            + Runtime.version()
-            + (properties == null ? "" : " with supplied Unicode Indic data"));
   }
 
   private static int fastType(int cp) {
@@ -309,21 +314,24 @@ public class GraphemeDataGenerator {
     out.append("  };\n\n");
   }
 
-  private static void check(Path classes) throws Exception {
-    Class<?> data = dataClass(classes);
-    Method actualType = method(data, "type");
-    Method actualIndic = method(data, "indic");
-    Method actualConsonant = method(data, "isConsonant");
-    Method jdkType = method(Class.forName("jdk.internal.util.regex.Grapheme"), "getType");
-    Method[] indic = indicMethods();
-    for (int cp = 0; cp < CODE_POINTS; cp++) {
-      int expectedIndic = indic(indic, cp);
-      if (!actualType.invoke(null, cp).equals(jdkType.invoke(null, cp))
-          || (int) actualIndic.invoke(null, cp) != expectedIndic
-          || (boolean) actualConsonant.invoke(null, cp) != ((expectedIndic & 1) != 0)) {
-        throw new AssertionError("Property mismatch at U+" + Integer.toHexString(cp));
+  private static void check(Path classes, int feature) throws Exception {
+    requireGaJdk(feature);
+    try (URLClassLoader loader = dataClassLoader(classes)) {
+      Class<?> data = loader.loadClass("com.datadoghq.reggie.runtime.GraphemeData");
+      Method actualType = method(data, "type");
+      Method actualIndic = method(data, "indic");
+      Method actualConsonant = method(data, "isConsonant");
+      Method jdkType = method(Class.forName("jdk.internal.util.regex.Grapheme"), "getType");
+      Method[] indic = indicMethods();
+      for (int cp = 0; cp < CODE_POINTS; cp++) {
+        int expectedIndic = indic(indic, cp);
+        if (!actualType.invoke(null, cp).equals(jdkType.invoke(null, cp))
+            || (int) actualIndic.invoke(null, cp) != expectedIndic
+            || (boolean) actualConsonant.invoke(null, cp) != ((expectedIndic & 1) != 0)) {
+          throw new AssertionError("Property mismatch at U+" + Integer.toHexString(cp));
+        }
       }
+      System.out.println("Verified all " + CODE_POINTS + " code points on " + Runtime.version());
     }
-    System.out.println("Verified all " + CODE_POINTS + " code points on " + Runtime.version());
   }
 }

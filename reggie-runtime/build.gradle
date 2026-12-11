@@ -104,7 +104,9 @@ tasks.register('graphemeTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     filter { includeTestsMatching 'com.datadoghq.reggie.runtime.Grapheme*Test' }
     javaLauncher = javaToolchains.launcherFor {
-        languageVersion = JavaLanguageVersion.of(providers.gradleProperty('graphemeTestJava').orElse('21').get().toInteger())
+        languageVersion = providers.gradleProperty('graphemeTestJava')
+                .map { JavaLanguageVersion.of(it.toInteger()) }
+                .orElse(JavaLanguageVersion.of(21))
     }
 }
 
