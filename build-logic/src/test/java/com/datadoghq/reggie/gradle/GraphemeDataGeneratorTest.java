@@ -63,6 +63,26 @@ class GraphemeDataGeneratorTest {
   }
 
   @Test
+  void replaceGeneratedDataUsesBeginMarkerLineEndingOnMixedFile() {
+    String source =
+        "class GraphemeData {\r\n"
+            + "  // BEGIN GENERATED DATA\n"
+            + "  int old = 1;\n"
+            + "  // END GENERATED DATA\r\n"
+            + "}\r\n";
+    String updated =
+        GraphemeDataGenerator.replaceGeneratedData(source, "  int a = 2;\n  int b = 3;\n");
+    assertEquals(
+        "class GraphemeData {\r\n"
+            + "  // BEGIN GENERATED DATA\n"
+            + "  int a = 2;\n"
+            + "  int b = 3;\n"
+            + "  // END GENERATED DATA\r\n"
+            + "}\r\n",
+        updated);
+  }
+
+  @Test
   void replaceGeneratedDataRejectsMissingMarkers() {
     assertThrows(
         IllegalStateException.class,

@@ -112,7 +112,7 @@ public class GraphemeDataGenerator {
   }
 
   static String replaceGeneratedData(String source, String generated) {
-    String nl = source.contains("\r\n") ? "\r\n" : "\n";
+    String nl = source.contains(BEGIN + "\r\n") ? "\r\n" : "\n";
     String begin = BEGIN + nl;
     int start = source.indexOf(begin);
     int end = source.indexOf(END);
