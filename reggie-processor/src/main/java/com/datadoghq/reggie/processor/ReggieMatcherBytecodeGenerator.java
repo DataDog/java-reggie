@@ -107,6 +107,8 @@ public class ReggieMatcherBytecodeGenerator {
      * Two generated classes, a captureless DFA half and an NFA half; see {@link #generateHybrid}.
      */
     HYBRID,
+    /** Selects the standalone grapheme matcher on the executing JDK. */
+    DELEGATE_GRAPHEME,
     DELEGATE_PIKEVM,
     /** Runs on the runtime backtracker; see {@code BacktrackSupport#routesToBacktracker}. */
     DELEGATE_BACKTRACK,
@@ -171,6 +173,9 @@ public class ReggieMatcherBytecodeGenerator {
   }
 
   private Realization resolve(boolean allowJdkFallback, boolean oneWayRoute) throws Exception {
+    if (pattern.equals("\\X")) {
+      return Realization.DELEGATE_GRAPHEME;
+    }
     RegexParser parser = new RegexParser();
     RegexNode ast = parser.parse(pattern);
     int groupCount = GroupCounter.count(pattern);
@@ -234,11 +239,13 @@ public class ReggieMatcherBytecodeGenerator {
     // (anchor dilution, alternation-priority conflict, capture ambiguity) precede that step there
     // and stay with needsJdk here.
     boolean backtrackerRuns = false;
+    boolean graphemeBacktrack =
+        result.strategy == PatternAnalyzer.MatchingStrategy.GRAPHEME_BACKTRACK;
     String backtrackRefusal = "the backtracking engine does not route strategy " + result.strategy;
     if (!result.anchorConditionDiluted
         && !result.alternationPriorityConflict
         && !result.captureAmbiguous
-        && (nfa != null || recursiveDescent)
+        && (nfa != null || recursiveDescent || graphemeBacktrack)
         && BacktrackSupport.routesToBacktracker(result.strategy, nfa)) {
       try {
         String unsupported =
@@ -255,7 +262,7 @@ public class ReggieMatcherBytecodeGenerator {
       String backtrackFallbackReason =
           FallbackPatternDetector.needsFallback(ast, result.strategy, true);
       if (backtrackFallbackReason == null) {
-        return Realization.DELEGATE_BACKTRACK;
+        return graphemeBacktrack ? Realization.DELEGATE_GRAPHEME : Realization.DELEGATE_BACKTRACK;
       }
       if (allowJdkFallback) {
         return Realization.DELEGATE_FALLBACK;
@@ -284,6 +291,18 @@ public class ReggieMatcherBytecodeGenerator {
     }
     if (hybridPlan(analyzer, ast, nfa, result, groupCount) != null) {
       return Realization.HYBRID;
+    }
+    if (graphemeBacktrack) {
+      if (allowJdkFallback) {
+        return Realization.DELEGATE_FALLBACK;
+      }
+      throw new UnsupportedOperationException(
+          "Pattern '"
+              + pattern
+              + "' requires java.util.regex fallback: grapheme pattern cannot run on backtracker: "
+              + backtrackRefusal
+              + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to permit a"
+              + " delegating stub, or use Reggie.compile() at runtime.");
     }
     // Mirrors RuntimeCompiler step 5.5: the recursive-descent generator does not retry a choice
     // point when the rest of the pattern fails after it, so such a pattern is not generated.

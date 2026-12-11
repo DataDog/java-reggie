@@ -29,6 +29,7 @@ public final class NFA {
   private final int groupCount;
   private final boolean hasCountedLoops;
   private final boolean hasPinnedGroups;
+  private final boolean hasGrapheme;
 
   public NFA(
       List<NFAState> states, NFAState startState, Set<NFAState> acceptStates, int groupCount) {
@@ -38,12 +39,15 @@ public final class NFA {
     this.groupCount = groupCount;
     boolean counted = false;
     boolean pinned = false;
+    boolean grapheme = false;
     for (NFAState s : this.states) {
       counted |= s.countedLoopId != null;
       pinned |= s.pinGroup != null || s.countedLoopPinGroup >= 0;
+      grapheme |= s.grapheme;
     }
     this.hasCountedLoops = counted;
     this.hasPinnedGroups = pinned;
+    this.hasGrapheme = grapheme;
   }
 
   public List<NFAState> getStates() {
@@ -78,6 +82,14 @@ public final class NFA {
    */
   public boolean hasPinnedGroups() {
     return hasPinnedGroups;
+  }
+
+  /**
+   * True if any state matches an extended grapheme cluster ({@code \X}). Only the runtime
+   * backtracking matcher executes grapheme states.
+   */
+  public boolean hasGrapheme() {
+    return hasGrapheme;
   }
 
   /**
@@ -389,6 +401,9 @@ public final class NFA {
       // a structural-cache entry (e.g. (a)(b)\1 vs (a)(b)\2).
       hash = mult * hash + (state.backrefCheck != null ? state.backrefCheck + 1 : 0);
 
+      // Extended grapheme cluster marker (\X).
+      hash = mult * hash + (state.grapheme ? 1 : 0);
+
       // Lookbehind width: patterns with different fixed-width lookbehind windows generate
       // different bytecode (the width is pushed as a literal constant in the assertion check).
       // assertionWidth == -1 for non-lookbehind states, so add 1 to distinguish from unset.
@@ -434,6 +449,9 @@ public final class NFA {
 
     // For backreferences
     public Integer backrefCheck = null; // check backreference N
+
+    // For extended grapheme cluster (\X): atomically consumes one cluster via GraphemeScanner.
+    public boolean grapheme = false;
 
     // For anchors
     public AnchorType anchor = null;

@@ -24,6 +24,7 @@ import com.datadoghq.reggie.codegen.ast.CharClassNode;
 import com.datadoghq.reggie.codegen.ast.ConcatNode;
 import com.datadoghq.reggie.codegen.ast.ConditionalNode;
 import com.datadoghq.reggie.codegen.ast.EpsilonNode;
+import com.datadoghq.reggie.codegen.ast.GraphemeNode;
 import com.datadoghq.reggie.codegen.ast.GroupNode;
 import com.datadoghq.reggie.codegen.ast.LiteralNode;
 import com.datadoghq.reggie.codegen.ast.QuantifierNode;
@@ -346,6 +347,11 @@ public final class GreedySuffixInfo implements PatternInfo {
 
         @Override
         public Element visitBranchReset(BranchResetNode node) {
+          return null;
+        }
+
+        @Override
+        public Element visitGrapheme(GraphemeNode node) {
           return null;
         }
       };

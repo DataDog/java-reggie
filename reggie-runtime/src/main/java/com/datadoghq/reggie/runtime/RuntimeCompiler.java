@@ -894,6 +894,13 @@ public class RuntimeCompiler {
     }
     try {
       RegexNode ast = new RegexParser().parse(pattern);
+      if (PatternAnalyzer.hasGrapheme(ast)
+          && !GraphemeData.supported(
+              Runtime.version().feature(), Runtime.version().pre().isPresent())) {
+        throw new UnsupportedPatternException(
+            "native grapheme matching requires a supported GA JDK 21-27 profile; running "
+                + Runtime.version());
+      }
       NFA nfa;
       try {
         nfa = new ThompsonBuilder(true, true).build(ast, GroupCounter.count(pattern));
@@ -1595,10 +1602,33 @@ public class RuntimeCompiler {
       CompilationKey cacheKey,
       LinearTokenSequenceAdmission linearTokenSequenceAdmission) {
     try {
+      if (cacheKey.pattern().equals("\\X") && (cacheKey.flags() & ReggieFlags.LITERAL) == 0) {
+        if (!GraphemeData.supported(
+            Runtime.version().feature(), Runtime.version().pre().isPresent())) {
+          return fallbackOrThrow(
+              pattern,
+              "native grapheme matching requires a supported GA JDK 21-27 profile; running "
+                  + Runtime.version(),
+              null,
+              options);
+        }
+        noteRouting("GRAPHEME");
+        return new GraphemeMatcher(pattern);
+      }
       // 1. Parse pattern to AST
       RegexParser parser = new RegexParser();
       RegexNode ast = parser.parse(pattern);
       Map<String, Integer> nameMap = parser.getGroupNameMap();
+      if (PatternAnalyzer.hasGrapheme(ast)
+          && !GraphemeData.supported(
+              Runtime.version().feature(), Runtime.version().pre().isPresent())) {
+        return fallbackOrThrow(
+            pattern,
+            "native grapheme matching requires a supported GA JDK 21-27 profile; running "
+                + Runtime.version(),
+            nameMap,
+            options);
+      }
       if (totalDeadlineExceeded()) {
         return fallbackOrThrow(pattern, totalDeadlineReason(), nameMap, options);
       }
@@ -1729,6 +1759,8 @@ public class RuntimeCompiler {
       String backtrackRefusal = null; // why the backtracker cannot run a RECURSIVE_DESCENT pattern
       boolean recursiveDescent =
           result.strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT;
+      boolean graphemeBacktrack =
+          result.strategy == PatternAnalyzer.MatchingStrategy.GRAPHEME_BACKTRACK;
       // A one-way pattern (no choice point the generator would have to retry) stays on the
       // recursive-descent generator: it skips the backtracker (4.5) and the hybrid (5).
       boolean rdOneWay =
@@ -1736,14 +1768,14 @@ public class RuntimeCompiler {
               && RecursiveDescentChoiceAnalysis.isOneWay(ast)
               && FallbackPatternDetector.needsFallback(ast, result.strategy, false) == null;
       if (!rdOneWay
-          && (nfa != null || recursiveDescent)
+          && (nfa != null || recursiveDescent || graphemeBacktrack)
           && BacktrackSupport.routesToBacktracker(result.strategy, nfa)) {
         try {
           backtrackNfa = new ThompsonBuilder(true, true).build(ast, groupCount);
         } catch (UnsupportedOperationException e) {
-          // RECURSIVE_DESCENT is refused after the hybrid attempt (5.5) when the backtracker NFA
+          // RECURSIVE_DESCENT / GRAPHEME_BACKTRACK is refused when the backtracker NFA
           // cannot be built (the state cap, or a call to a missing group)
-          if (!recursiveDescent) {
+          if (!recursiveDescent && !graphemeBacktrack) {
             throw e;
           }
           backtrackRefusal = "the backtracking engine cannot build it: " + e.getMessage();
@@ -1781,10 +1813,19 @@ public class RuntimeCompiler {
         BACKTRACK_NFA_CACHE.putIfAbsent(
             cacheKey, new BacktrackEntry(backtrackNfa, dfaHalf, nameMap));
         noteRouting(
-            dfaHalf != null
-                ? "BACKREF_BACKTRACK with DFA half (DFA boolean + backtracker spans)"
-                : "BACKREF_BACKTRACK (backreference, lookaround or recursive-descent pattern)");
+            graphemeBacktrack
+                ? "GRAPHEME_BACKTRACK (composed grapheme pattern)"
+                : dfaHalf != null
+                    ? "BACKREF_BACKTRACK with DFA half (DFA boolean + backtracker spans)"
+                    : "BACKREF_BACKTRACK (backreference, lookaround or recursive-descent pattern)");
         return BACKTRACK_NFA_CACHE.get(cacheKey).newMatcher(pattern);
+      }
+      if (graphemeBacktrack) {
+        return fallbackOrThrow(
+            pattern,
+            "grapheme pattern cannot run on backtracker: " + backtrackRefusal,
+            nameMap,
+            options);
       }
 
       // 5. Check if we should use hybrid mode (DFA + NFA for groups).
@@ -2740,6 +2781,7 @@ public class RuntimeCompiler {
       case SPECIALIZED_LITERAL_LOOKAHEADS:
       case LAZY_DFA:
       case BITSTATE_CAPTURE:
+      case GRAPHEME_BACKTRACK:
         return true;
       default:
         return false;

@@ -184,5 +184,12 @@ public class RecursiveDescentPatternInfo implements PatternInfo {
       }
       return hash;
     }
+
+    @Override
+    public Integer visitGrapheme(GraphemeNode node) {
+      int hash = 13;
+      hash = 31 * hash + "Grapheme".hashCode();
+      return hash;
+    }
   }
 }

@@ -233,4 +233,9 @@ public class LinearPatternAnalyzer implements RegexVisitor<Void> {
   public Void visitBranchReset(BranchResetNode node) {
     throw new IllegalStateException("Linear pattern analyzer cannot handle branch reset");
   }
+
+  @Override
+  public Void visitGrapheme(GraphemeNode node) {
+    throw new IllegalStateException("Linear pattern analyzer cannot handle grapheme cluster");
+  }
 }

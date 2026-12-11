@@ -405,6 +405,11 @@ public class ThompsonBuilder implements RegexVisitor<ThompsonBuilder.NFAFragment
         public Boolean visitBranchReset(BranchResetNode node) {
           return false;
         }
+
+        @Override
+        public Boolean visitGrapheme(GraphemeNode node) {
+          return false;
+        }
       };
 
   private NFAFragment buildQuantifier(QuantifierNode node) {
@@ -900,6 +905,17 @@ public class ThompsonBuilder implements RegexVisitor<ThompsonBuilder.NFAFragment
     return new NFAFragment(entry, allExits);
   }
 
+  @Override
+  public NFAFragment visitGrapheme(GraphemeNode node) {
+    NFA.NFAState entry = createState();
+    NFA.NFAState exit = createState();
+
+    entry.grapheme = true;
+    entry.addEpsilonTransition(exit);
+
+    return new NFAFragment(entry, exit);
+  }
+
   /** First capturing group in pattern order with the given number, or name when non-null. */
   public static final class GroupFinder implements RegexVisitor<GroupNode> {
     private final int number;
@@ -982,6 +998,11 @@ public class ThompsonBuilder implements RegexVisitor<ThompsonBuilder.NFAFragment
     @Override
     public GroupNode visitBranchReset(BranchResetNode node) {
       return first(node.alternatives);
+    }
+
+    @Override
+    public GroupNode visitGrapheme(GraphemeNode node) {
+      return null;
     }
   }
 }

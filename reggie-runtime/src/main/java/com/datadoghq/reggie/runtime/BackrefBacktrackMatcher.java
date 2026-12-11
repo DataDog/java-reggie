@@ -166,6 +166,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
   private final int[] enterGroupById; // -1 = none
   private final int[] exitGroupById; // -1 = none
   private final int[] backrefById; // -1 = none
+  private final boolean[] graphemeById; // true = extended grapheme cluster (\X)
   private final int[] pinGroupById; // -1 = none
   private final NFA.AnchorType[] anchorById; // null = none
   private final boolean[] acceptById;
@@ -234,6 +235,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
     this.enterGroupById = new int[n];
     this.exitGroupById = new int[n];
     this.backrefById = new int[n];
+    this.graphemeById = new boolean[n];
     this.pinGroupById = new int[n];
     this.anchorById = new NFA.AnchorType[n];
     this.acceptById = new boolean[n];
@@ -285,6 +287,9 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
         backrefById[id] = s.backrefCheck;
         refs.add(s.backrefCheck);
       }
+      if (s.grapheme) {
+        graphemeById[id] = true;
+      }
       if (s.anchor != null) {
         anchorById[id] = s.anchor;
       }
@@ -325,7 +330,8 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
         }
         int[] bodyGroups = bodyIds(s.assertionStartState, false);
         int[] bodyRefs = bodyIds(s.assertionStartState, true);
-        assertNeedsCaps[id] = bodyGroups.length > 0 || bodyRefs.length > 0;
+        assertNeedsCaps[id] =
+            bodyGroups.length > 0 || bodyRefs.length > 0 || bodyHasGrapheme(s.assertionStartState);
         List<Integer> key = new ArrayList<>();
         for (int g : bodyGroups) {
           if (contains(bodyRefs, g)) {
@@ -416,6 +422,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
               && exitGroupById[i] < 0
               && pinGroupById[i] < 0
               && backrefById[i] < 0
+              && !graphemeById[i]
               && anchorById[i] == null
               && assertTypeById[i] == null
               && subAcceptFor[i] < 0
@@ -686,7 +693,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
     seen[startStateId] = true;
     for (int qh = 0; qh < qt && filterable; qh++) {
       int s = queue[qh];
-      if (acceptById[s] || backrefById[s] >= 0) {
+      if (acceptById[s] || backrefById[s] >= 0 || graphemeById[s]) {
         filterable = false;
       }
       for (CharSet cs : charSets[s]) {
@@ -770,6 +777,31 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
       out[i++] = g;
     }
     return out;
+  }
+
+  /** Whether the lookaround body entered at {@code start} contains a grapheme cluster state. */
+  private static boolean bodyHasGrapheme(NFA.NFAState start) {
+    Set<NFA.NFAState> seen = new HashSet<>();
+    ArrayDeque<NFA.NFAState> queue = new ArrayDeque<>();
+    seen.add(start);
+    queue.add(start);
+    while (!queue.isEmpty()) {
+      NFA.NFAState s = queue.poll();
+      if (s.grapheme) {
+        return true;
+      }
+      for (NFA.NFAState t : s.getEpsilonTransitions()) {
+        if (seen.add(t)) {
+          queue.add(t);
+        }
+      }
+      for (NFA.Transition t : s.getTransitions()) {
+        if (seen.add(t.target)) {
+          queue.add(t.target);
+        }
+      }
+    }
+    return false;
   }
 
   /** Reverse adjacency (eps + char + marker branches + {@code extra}) of the compressed graph. */
@@ -1641,6 +1673,13 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
             }
           }
         }
+      } else if (graphemeById[state]) {
+        if (pos < regionEnd) {
+          int next = GraphemeScanner.nextEnd(input, pos, regionEnd);
+          compared += next - pos;
+          limit = Math.min(limit, callLeft - compared);
+          pushEpsilons(stack, state, next, c, loops, PROGRESSED, ctx);
+        }
       } else if (hasAtomics && atomicById[state] != 0) {
         if (atomicById[state] > 0) {
           enterAtomic(ws, stack, state, pos, c, loops, prog, ctx);
@@ -2094,6 +2133,13 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
               && input.regionMatches(caseInsensitive, pos, input, gs, l)) {
             pushEpsilons(stack, state, pos + l, c, 0, PROGRESSED, 0);
           }
+        }
+        continue;
+      }
+      if (graphemeById[state]) {
+        if (pos < limit) {
+          int next = GraphemeScanner.nextEnd(input, pos, limit);
+          pushEpsilons(stack, state, next, c, 0, PROGRESSED, 0);
         }
         continue;
       }
