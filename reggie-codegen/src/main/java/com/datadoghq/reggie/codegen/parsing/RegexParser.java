@@ -838,7 +838,7 @@ public class RegexParser {
           return new GroupNode(new AlternationNode(alternatives), 0, false, null, false);
         }
       case 'X':
-        throw new UnsupportedPatternException("\\X (grapheme cluster) is not supported");
+        return GraphemeNode.INSTANCE;
       case 'x':
         // Hex escape: \xhh
         return parseHexEscape();
@@ -1353,6 +1353,11 @@ public class RegexParser {
       // Check all alternatives for assertions
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   private static class FixedWidthCalculator implements RegexVisitor<Integer> {
@@ -1457,6 +1462,11 @@ public class RegexParser {
       }
 
       return firstWidth;
+    }
+
+    @Override
+    public Integer visitGrapheme(GraphemeNode node) {
+      return -1; // Extended grapheme clusters have variable UTF-16 length
     }
   }
 

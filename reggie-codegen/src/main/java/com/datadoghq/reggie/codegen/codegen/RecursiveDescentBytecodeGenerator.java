@@ -242,6 +242,11 @@ public class RecursiveDescentBytecodeGenerator {
             }
             return max;
           }
+
+          @Override
+          public Integer visitGrapheme(GraphemeNode node) {
+            return 0;
+          }
         });
   }
 
@@ -349,6 +354,11 @@ public class RecursiveDescentBytecodeGenerator {
           @Override
           public Void visitBranchReset(BranchResetNode node) {
             // Don't recurse into nested branch resets
+            return null;
+          }
+
+          @Override
+          public Void visitGrapheme(GraphemeNode node) {
             return null;
           }
         });
@@ -495,6 +505,11 @@ public class RecursiveDescentBytecodeGenerator {
     public Boolean visitBranchReset(BranchResetNode node) {
       return false;
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return true;
+    }
   }
 
   /**
@@ -639,6 +654,12 @@ public class RecursiveDescentBytecodeGenerator {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return anyNullable(node.alternatives);
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      chars = CharSet.ANY;
+      return false;
     }
 
     private boolean anyNullable(List<RegexNode> alternatives) {
@@ -4840,6 +4861,12 @@ public class RecursiveDescentBytecodeGenerator {
       mv.visitInsn(IRETURN);
 
       return null;
+    }
+
+    @Override
+    public Void visitGrapheme(GraphemeNode node) {
+      throw new UnsupportedOperationException(
+          "Grapheme cluster (\\X) is not supported by RecursiveDescentBytecodeGenerator");
     }
   }
 }

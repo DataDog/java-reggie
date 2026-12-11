@@ -317,6 +317,12 @@ public final class RecursiveDescentChoiceAnalysis {
       }
       return null;
     }
+
+    @Override
+    public Void visitGrapheme(GraphemeNode node) {
+      ok = false;
+      return null;
+    }
   }
 
   private static boolean isVariable(QuantifierNode node) {
@@ -397,6 +403,11 @@ public final class RecursiveDescentChoiceAnalysis {
             }
             return null;
           }
+
+          @Override
+          public Void visitGrapheme(GraphemeNode n) {
+            return null;
+          }
         });
   }
 
@@ -468,6 +479,11 @@ public final class RecursiveDescentChoiceAnalysis {
           @Override
           public Boolean visitBranchReset(BranchResetNode n) {
             return true;
+          }
+
+          @Override
+          public Boolean visitGrapheme(GraphemeNode n) {
+            return false;
           }
         });
   }
@@ -551,6 +567,11 @@ public final class RecursiveDescentChoiceAnalysis {
           @Override
           public Boolean visitBranchReset(BranchResetNode n) {
             return anyNullable(n.alternatives);
+          }
+
+          @Override
+          public Boolean visitGrapheme(GraphemeNode n) {
+            return false;
           }
 
           private boolean anyNullable(List<RegexNode> alternatives) {
@@ -699,6 +720,11 @@ public final class RecursiveDescentChoiceAnalysis {
     @Override
     public Follow visitBranchReset(BranchResetNode node) {
       return choice(node.alternatives);
+    }
+
+    @Override
+    public Follow visitGrapheme(GraphemeNode node) {
+      return Follow.ALL; // rejected by the global rules
     }
 
     /** Options in priority order: an earlier option's local success must exclude later options. */

@@ -29,8 +29,12 @@ class GraphemeProfileTest {
   @Test
   void specialisedLtsApiKeepsItsAdmissionRules() {
     assertEquals(
-        ReggieCompilationRejection.PARSE_FAILURE,
+        ReggieCompilationRejection.MISSING_CAPTURE,
         ReggieCompiledPattern.tryCompile(new ReggieCompileRequest("\\X", ReggieCompileFlag.NONE))
+            .rejection());
+    assertEquals(
+        ReggieCompilationRejection.PLAN_UNAVAILABLE,
+        ReggieCompiledPattern.tryCompile(new ReggieCompileRequest("(\\X)", ReggieCompileFlag.NONE))
             .rejection());
   }
 
@@ -55,12 +59,16 @@ class GraphemeProfileTest {
         GraphemeData.supported(Runtime.version().feature(), Runtime.version().pre().isPresent());
     if (supported) {
       assertInstanceOf(GraphemeMatcher.class, Reggie.compile("\\X"));
+      assertFalse(Reggie.compile("foo: \\X bar").isJdkFallback());
     } else {
       assertThrows(UnsupportedPatternException.class, () -> Reggie.compile("\\X"));
-      assertThrows(UnsupportedPatternException.class, () -> Reggie.compile("\\X"));
+      assertThrows(UnsupportedPatternException.class, () -> Reggie.compile("foo: \\X bar"));
     }
     var matcher = Reggie.compileAllowingFallback("\\X");
     assertEquals(!supported, matcher.isJdkFallback());
     assertTrue(matcher.matches("e\u0301"));
+    var composed = Reggie.compileAllowingFallback("foo: \\X bar");
+    assertEquals(!supported, composed.isJdkFallback());
+    assertTrue(composed.matches("foo: e\u0301 bar"));
   }
 }

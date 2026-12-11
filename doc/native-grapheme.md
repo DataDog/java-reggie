@@ -6,10 +6,12 @@ Boolean matching, bounds, rich results, bounded matching and caller-provided gro
 arrays use the native scanner. Replacement, splitting and cursors use those native
 operations. Rich results allocate their result objects and group arrays.
 
-Only the exact pattern source `\X` has this native route. Captures, non-capturing
-groups, inline modifiers, concatenation and quantifiers remain unsupported, including
-`(\X)`, `(?:\X)`, `(?i)\X`, `a\X` and `\X+`. The specialised
-`ReggieCompiledPattern` API retains its existing linear-token-sequence admission rules.
+Standalone `\X` uses the dedicated stateless `GraphemeMatcher`. Composed patterns
+containing `\X` — such as `foo: \X bar`, `(\X)`, `(?:\X)`, `(?i)\X`, `\X+`,
+backreferences, lookarounds, and atomic groups — parse `\X` into `GraphemeNode`, lower it
+to an NFA grapheme state, and run on `BackrefBacktrackMatcher` via `GraphemeScanner` with
+the same runtime JDK profile check. The specialised `ReggieCompiledPattern` API retains
+its existing linear-token-sequence admission rules.
 
 Existing external `ReggieFlags` apply normally. `CASE_INSENSITIVE`, `MULTILINE`,
 `DOTALL` and `UNICODE_CHARACTER_CLASS` leave standalone grapheme matching unchanged.
@@ -47,11 +49,11 @@ strict compilation. `Reggie.compileAllowingFallback("\\X")` or
 existing explicit fallback policy documented in
 [`kb/find-fallback-optin-refuse`](../.knowledgebase/memories/find-fallback-optin-refuse.md).
 
-For `@RegexPattern("\\X")`, the generated accessor selects the matcher when called
-on the executing JVM. It caches successful compilation and embeds no Unicode profile
-from the processor JVM. On an unsupported runtime, each strict accessor call throws
-`UnsupportedPatternException`; failure leaves the accessor cache unset. The annotation's
-`ALLOW_JDK_FALLBACK` option permits delegation in that case.
+For `@RegexPattern` containing `\X` (standalone or composed), the generated accessor
+selects the matcher when called on the executing JVM. It caches successful compilation and
+embeds no Unicode profile from the processor JVM. On an unsupported runtime, each strict
+accessor call throws `UnsupportedPatternException`; failure leaves the accessor cache
+unset. The annotation's `ALLOW_JDK_FALLBACK` option permits delegation in that case.
 
 ## Bounds and arguments
 

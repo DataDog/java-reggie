@@ -28,7 +28,6 @@ import com.datadoghq.reggie.Reggie;
 import com.datadoghq.reggie.ReggieFlags;
 import com.datadoghq.reggie.ReggieOption;
 import com.datadoghq.reggie.ReggieOptions;
-import com.datadoghq.reggie.UnsupportedPatternException;
 import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -114,13 +113,107 @@ class GraphemeMatcherTest {
   }
 
   @Test
-  void compositionsKeepTheirRefusal() {
-    for (String source : List.of("a\\X", "(\\X)", "(?:\\X)", "\\X+", "(?i)\\X")) {
-      assertThrows(UnsupportedPatternException.class, () -> Reggie.compile(source), source);
-      assertTrue(Reggie.compileAllowingFallback(source).isJdkFallback(), source);
+  void composedPatternsMatchJdkNatively() {
+    List<String> patterns =
+        List.of(
+            "foo: \\X bar",
+            "foo: (\\X) bar",
+            "foo: (?<g>\\X) bar",
+            "a\\X",
+            "(\\X)",
+            "(?:\\X)",
+            "\\X+",
+            "\\X*",
+            "\\X?",
+            "\\X+?",
+            "\\X{2,3}",
+            "^\\X$",
+            "(?m)^\\X$",
+            "a\\X|b\\X",
+            "(?i)foo: \\X bar",
+            "(\\X)\\1",
+            "(?=\\X\\X)\\X",
+            "(?!\\Xbar)\\X",
+            "(?>\\X+)bar",
+            "\\X++bar",
+            "\\X{0,6000}");
+    List<String> samples =
+        List.of(
+            "",
+            "a",
+            "ab",
+            "ae\u0301",
+            "e\u0301",
+            "e\u0301e\u0301",
+            "foo: a bar",
+            "foo: e\u0301 bar",
+            "foo: \r\n bar",
+            "foo: \uD83D\uDC69\u200D\uD83D\uDCBB bar",
+            "foo: \u0915\u094D\u0915 bar",
+            "FOO: e\u0301 BAR",
+            "prefix foo: \uD83C\uDDEB\uD83C\uDDF7 bar suffix",
+            "foo: ab bar",
+            "e\u0301bar",
+            "a\nb\nc",
+            "\r\n\uD83D\uDC69\u200D\uD83D\uDCBB\u0915\u094D\u0915");
+    for (String source : patterns) {
+      var matcher = Reggie.compile(source);
+      assertFalse(matcher.isJdkFallback(), source);
+      String routing = RuntimeCompiler.describeRouting(source).routing;
+      assertTrue(
+          routing.contains("GRAPHEME_BACKTRACK") || routing.contains("COUNTED_LOOP_BACKTRACK"),
+          source + " -> " + routing);
+      Pattern jdk = Pattern.compile(source);
+      for (String input : samples) {
+        verifyAgainstJdk(jdk, matcher, input, source);
+      }
     }
+    var named = Reggie.compile("foo: (?<g>\\X) bar");
+    var found = named.findMatch("xx foo: e\u0301 bar yy");
+    assertNotNull(found);
+    assertEquals("e\u0301", found.group("g"));
+
+    // Verify \X does not collide in structural cache with '.'
+    var graphemePattern = Reggie.compile("foo: \\X bar");
+    var dotPattern = Reggie.compile("foo: . bar");
+    assertTrue(graphemePattern.matches("foo: e\u0301 bar"));
+    assertFalse(dotPattern.matches("foo: e\u0301 bar"));
+
+    // Escaped backslash + X and character class [\X] keep standard regex semantics
     assertTrue(Reggie.compile("\\\\X").matches("\\X"));
     assertThrows(java.util.regex.PatternSyntaxException.class, () -> Reggie.compile("[\\X]"));
+  }
+
+  private static void verifyAgainstJdk(
+      Pattern jdk, ReggieMatcher matcher, String input, String source) {
+    var expected = jdk.matcher(input);
+    assertEquals(expected.matches(), matcher.matches(input), source + " matches " + input);
+    assertSameMatch(expected.matches(), expected, matcher.match(input));
+    assertEquals(expected.find(0), matcher.find(input), source + " find " + input);
+    assertSameMatch(expected.find(0), expected, matcher.findMatch(input));
+    assertEquals(
+        jdk.matcher(input).results().map(java.util.regex.MatchResult::group).toList(),
+        matcher.findAll(input).stream().map(MatchResult::group).toList(),
+        source + " findAll " + input);
+    assertEquals(
+        jdk.matcher(input).replaceAll("<$0>"),
+        matcher.replaceAll(input, "<$0>"),
+        source + " replaceAll " + input);
+  }
+
+  private static void assertSameMatch(
+      boolean matched, java.util.regex.Matcher expected, MatchResult actual) {
+    if (!matched) {
+      assertNull(actual);
+      return;
+    }
+    assertNotNull(actual);
+    assertEquals(expected.groupCount(), actual.groupCount());
+    for (int g = 0; g <= expected.groupCount(); g++) {
+      assertEquals(expected.start(g), actual.start(g));
+      assertEquals(expected.end(g), actual.end(g));
+      assertEquals(expected.group(g), actual.group(g));
+    }
   }
 
   @Test

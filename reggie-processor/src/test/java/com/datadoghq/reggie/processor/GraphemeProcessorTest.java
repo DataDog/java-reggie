@@ -167,11 +167,57 @@ class GraphemeProcessorTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"a\\X", "(\\X)", "(?:\\X)", "\\X+", "(?i)\\X"})
-  void compositionsStillRequireFallback(String pattern, @TempDir Path out) throws Exception {
-    DiagnosticCollector<JavaFileObject> diagnostics = compile(pattern, false, out);
-    assertTrue(
-        diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR));
+  @ValueSource(
+      strings = {
+        "a\\X",
+        "(\\X)",
+        "(?:\\X)",
+        "\\X+",
+        "(?i)\\X",
+        "foo: (\\X) bar",
+        "foo: (?<g>\\X) bar"
+      })
+  void compositionsCompileAndMatchNatively(String pattern, @TempDir Path out) throws Exception {
+    boolean supported =
+        Runtime.version().feature() >= 21
+            && Runtime.version().feature() <= 27
+            && Runtime.version().pre().isEmpty();
+
+    Path strict = Files.createDirectory(out.resolve("strict"));
+    assertNoErrors(compile(pattern, false, strict));
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {strict.toUri().toURL()}, getClass().getClassLoader())) {
+      Object provider = loader.loadClass("gen.GP$Impl").getDeclaredConstructor().newInstance();
+      if (!supported) {
+        InvocationTargetException error =
+            assertThrows(
+                InvocationTargetException.class,
+                () -> provider.getClass().getMethod("matcher").invoke(provider));
+        assertInstanceOf(UnsupportedPatternException.class, error.getCause());
+      } else {
+        ReggieMatcher matcher =
+            (ReggieMatcher) provider.getClass().getMethod("matcher").invoke(provider);
+        assertFalse(matcher.isJdkFallback(), pattern);
+        Pattern jdk = Pattern.compile(pattern);
+        for (String input :
+            List.of(
+                "",
+                "a",
+                "ae\u0301",
+                "e\u0301",
+                "foo: e\u0301 bar",
+                "foo: \uD83D\uDC69\u200D\uD83D\uDCBB bar")) {
+          Matcher expected = jdk.matcher(input);
+          assertMatch(expected.matches(), expected, matcher.match(input));
+          assertMatch(expected.find(0), expected, matcher.findMatch(input));
+        }
+        if (pattern.contains("(?<g>")) {
+          MatchResult m = matcher.match("foo: e\u0301 bar");
+          assertNotNull(m);
+          assertEquals("e\u0301", m.group("g"));
+        }
+      }
+    }
 
     Path allowed = Files.createDirectory(out.resolve("allowed"));
     assertNoErrors(compile(pattern, true, allowed));
@@ -180,8 +226,9 @@ class GraphemeProcessorTest {
       Object provider = loader.loadClass("gen.GP$Impl").getDeclaredConstructor().newInstance();
       ReggieMatcher matcher =
           (ReggieMatcher) provider.getClass().getMethod("matcher").invoke(provider);
+      assertEquals(!supported, matcher.isJdkFallback(), pattern);
       Pattern jdk = Pattern.compile(pattern);
-      for (String input : List.of("", "a", "ae\u0301", "e\u0301")) {
+      for (String input : List.of("", "a", "ae\u0301", "e\u0301", "foo: e\u0301 bar")) {
         Matcher expected = jdk.matcher(input);
         assertMatch(expected.matches(), expected, matcher.match(input));
       }

@@ -56,6 +56,7 @@ public final class BacktrackSupport {
       case SPECIALIZED_LITERAL_LOOKAHEADS:
         return true;
       case RECURSIVE_DESCENT:
+      case GRAPHEME_BACKTRACK:
         return true;
       default:
         return false;

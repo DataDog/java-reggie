@@ -145,6 +145,11 @@ public final class CaptureProjection {
     public Boolean visitBranchReset(BranchResetNode node) {
       return false;
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   private static boolean isDirectCaptureSource(RegexNode node) {
@@ -222,6 +227,11 @@ public final class CaptureProjection {
           @Override
           public Boolean visitBranchReset(BranchResetNode node) {
             return true;
+          }
+
+          @Override
+          public Boolean visitGrapheme(GraphemeNode node) {
+            return false;
           }
         });
   }

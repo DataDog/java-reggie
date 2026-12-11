@@ -24,6 +24,7 @@ import com.datadoghq.reggie.codegen.ast.CharClassNode;
 import com.datadoghq.reggie.codegen.ast.ConcatNode;
 import com.datadoghq.reggie.codegen.ast.ConditionalNode;
 import com.datadoghq.reggie.codegen.ast.EpsilonNode;
+import com.datadoghq.reggie.codegen.ast.GraphemeNode;
 import com.datadoghq.reggie.codegen.ast.GroupNode;
 import com.datadoghq.reggie.codegen.ast.LiteralNode;
 import com.datadoghq.reggie.codegen.ast.QuantifierNode;
@@ -203,6 +204,12 @@ public final class PatternCategorizer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       notes.add("branch-reset group is not linear-token-sequence categorizable");
+      return false;
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      notes.add("grapheme cluster is not linear-token-sequence categorizable");
       return false;
     }
 
@@ -428,6 +435,11 @@ public final class PatternCategorizer {
 
             @Override
             public Boolean visitBranchReset(BranchResetNode node) {
+              return true;
+            }
+
+            @Override
+            public Boolean visitGrapheme(GraphemeNode node) {
               return true;
             }
           });

@@ -41,4 +41,6 @@ public interface RegexVisitor<T> {
   T visitConditional(ConditionalNode node);
 
   T visitBranchReset(BranchResetNode node);
+
+  T visitGrapheme(GraphemeNode node);
 }

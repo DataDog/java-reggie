@@ -146,4 +146,10 @@ public class LinearPatternDetector implements RegexVisitor<Boolean> {
     // Branch reset has complex group handling - not linear
     return true;
   }
+
+  @Override
+  public Boolean visitGrapheme(GraphemeNode node) {
+    // Extended grapheme cluster has variable UTF-16 length - not linear
+    return true;
+  }
 }

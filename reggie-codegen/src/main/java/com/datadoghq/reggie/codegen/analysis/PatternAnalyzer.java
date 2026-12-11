@@ -791,6 +791,15 @@ public class PatternAnalyzer {
     // Extract required literals for indexOf optimization (applicable to all strategies)
     java.util.Set<Character> requiredLiterals = extractRequiredLiterals(ast);
 
+    // Extended grapheme cluster (\X) consumes a variable number of UTF-16 code units using the
+    // executing JDK's grapheme boundary rules and cannot be lowered to a single-char DFA/PikeVM
+    // transition. Route any pattern containing \X to the runtime backtracker.
+    if (hasGrapheme(ast)) {
+      addTrace("hasGrapheme", true);
+      return new MatchingStrategyResult(
+          MatchingStrategy.GRAPHEME_BACKTRACK, null, null, false, requiredLiterals);
+    }
+
     // Priority 1: Check for context-free features (highest priority - requires recursive descent)
     // These features are beyond regular languages and cannot be handled by DFA/NFA
     // Also route non-greedy quantifiers here since they need backtracking support
@@ -3190,6 +3199,10 @@ public class PatternAnalyzer {
     return node.accept(detector);
   }
 
+  public static boolean hasGrapheme(RegexNode node) {
+    return node.accept(GraphemeDetector.INSTANCE);
+  }
+
   private boolean hasNonGreedyQuantifiers(RegexNode node) {
     NonGreedyQuantifierDetector detector = new NonGreedyQuantifierDetector();
     return node.accept(detector);
@@ -3225,6 +3238,7 @@ public class PatternAnalyzer {
     if (hasBackreferences(node)) return false;
     if (hasLookaround(node)) return false;
     if (hasAtomicGroups(node)) return false;
+    if (hasGrapheme(node)) return false;
     if (hasPossessiveQuantifiers(node)) return false;
     if (hasAnchoredNullableQuantifierBody(node)) return false;
     if (FallbackPatternDetector.hasNullableGroupContentWithNullableQuantifier(node)) return false;
@@ -4350,6 +4364,12 @@ public class PatternAnalyzer {
     // Context-free strategies (for features beyond regular languages)
     RECURSIVE_DESCENT, // Subroutines, conditionals, branch reset - requires recursive descent
     // parser
+
+    /**
+     * Runtime backtracking NFA matcher for patterns containing extended grapheme cluster atoms
+     * ({@code \X}). Uses {@code GraphemeScanner} with the executing JVM's audited Unicode profile.
+     */
+    GRAPHEME_BACKTRACK,
 
     /**
      * Bounded-backtracking NFA-with-capture: same semantics as {@link #PIKEVM_CAPTURE} but without
@@ -6499,6 +6519,11 @@ public class PatternAnalyzer {
       }
       return false;
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /** Visitor to detect capturing groups in AST. */
@@ -6567,6 +6592,11 @@ public class PatternAnalyzer {
           return true;
         }
       }
+      return false;
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
       return false;
     }
   }
@@ -6642,6 +6672,11 @@ public class PatternAnalyzer {
       }
       return false;
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /** Visitor to detect lookaround assertions in AST. */
@@ -6709,6 +6744,11 @@ public class PatternAnalyzer {
       // Check all alternatives for lookaround
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /** Visitor to detect subroutine calls in AST. */
@@ -6775,6 +6815,11 @@ public class PatternAnalyzer {
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /** Visitor to detect conditional patterns in AST. */
@@ -6837,6 +6882,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -6903,6 +6953,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return true; // Found branch reset!
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -6975,6 +7030,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -7055,6 +7115,11 @@ public class PatternAnalyzer {
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /**
@@ -7128,6 +7193,11 @@ public class PatternAnalyzer {
     public Boolean visitBranchReset(BranchResetNode node) {
       // Check all alternatives for anchors
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -7216,6 +7286,11 @@ public class PatternAnalyzer {
     public Boolean visitBranchReset(BranchResetNode node) {
       // Check all alternatives while preserving quantifier state
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -7313,6 +7388,11 @@ public class PatternAnalyzer {
       for (RegexNode alt : node.alternatives) {
         if (alt.accept(this)) return true;
       }
+      return false;
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
       return false;
     }
   }
@@ -7425,6 +7505,13 @@ public class PatternAnalyzer {
       node.alternatives.forEach(alt -> alt.accept(this));
       return null;
     }
+
+    @Override
+    public Void visitGrapheme(GraphemeNode node) {
+      // Extended grapheme clusters have variable UTF-16 length
+      allFixedWidth = false;
+      return null;
+    }
   }
 
   /**
@@ -7510,6 +7597,11 @@ public class PatternAnalyzer {
     public Void visitBranchReset(BranchResetNode node) {
       // Analyze all alternatives for quantifiers
       node.alternatives.forEach(alt -> alt.accept(this));
+      return null;
+    }
+
+    @Override
+    public Void visitGrapheme(GraphemeNode node) {
       return null;
     }
   }
@@ -7607,6 +7699,11 @@ public class PatternAnalyzer {
       node.alternatives.forEach(alt -> alt.accept(this));
       return null;
     }
+
+    @Override
+    public Void visitGrapheme(GraphemeNode node) {
+      return null;
+    }
   }
 
   /** Visitor to detect variable-length quantifiers (*, +, ?, {n,}, {n,m} with n != m). */
@@ -7673,6 +7770,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -7756,6 +7858,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -7847,6 +7954,11 @@ public class PatternAnalyzer {
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
     }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
   }
 
   /**
@@ -7920,6 +8032,83 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
+    }
+  }
+
+  /** Visitor to detect extended grapheme cluster atoms ({@code \X}) in an AST. */
+  private static class GraphemeDetector implements RegexVisitor<Boolean> {
+    static final GraphemeDetector INSTANCE = new GraphemeDetector();
+
+    @Override
+    public Boolean visitLiteral(LiteralNode node) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitCharClass(CharClassNode node) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitConcat(ConcatNode node) {
+      return node.children.stream().anyMatch(child -> child.accept(this));
+    }
+
+    @Override
+    public Boolean visitAlternation(AlternationNode node) {
+      return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitQuantifier(QuantifierNode node) {
+      return node.child.accept(this);
+    }
+
+    @Override
+    public Boolean visitGroup(GroupNode node) {
+      return node.child.accept(this);
+    }
+
+    @Override
+    public Boolean visitAnchor(AnchorNode node) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitBackreference(BackreferenceNode node) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitAssertion(AssertionNode node) {
+      return node.subPattern != null && node.subPattern.accept(this);
+    }
+
+    @Override
+    public Boolean visitSubroutine(SubroutineNode node) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitConditional(ConditionalNode node) {
+      boolean hasThen = node.thenBranch.accept(this);
+      boolean hasElse = node.elseBranch != null && node.elseBranch.accept(this);
+      return hasThen || hasElse;
+    }
+
+    @Override
+    public Boolean visitBranchReset(BranchResetNode node) {
+      return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return true;
     }
   }
 
@@ -9988,6 +10177,11 @@ public class PatternAnalyzer {
     @Override
     public Boolean visitBranchReset(BranchResetNode node) {
       return node.alternatives.stream().anyMatch(alt -> alt.accept(this));
+    }
+
+    @Override
+    public Boolean visitGrapheme(GraphemeNode node) {
+      return false;
     }
   }
 
@@ -12204,6 +12398,11 @@ public class PatternAnalyzer {
         result.retainAll(node.alternatives.get(i).accept(this));
       }
       return result;
+    }
+
+    @Override
+    public java.util.Set<Character> visitGrapheme(GraphemeNode node) {
+      return java.util.Collections.emptySet();
     }
   }
 }
